@@ -1,0 +1,101 @@
+﻿@page "/"
+@using ChatUI.Services
+@inject ChatService Chat
+@inject IJSRuntime JS
+
+<PageTitle>Nova Chat</PageTitle>
+
+<div class="app">
+    <header>
+        <div class="logo">✦</div>
+        <div>
+            <h1>Noori Chat</h1>
+            <small>@(busy ? "typing…" : "online")</small>
+        </div>
+        <button class="ghost" @onclick="Clear" disabled="@busy">New chat</button>
+    </header>
+
+    <main id="messages">
+        @if (messages.Count == 0)
+        {
+            <div class="welcome">
+                <h2>How can I help you today?</h2>
+                <div class="chips">
+                    @foreach (var s in suggestions)
+                    {
+                        <button @onclick="() => Send(s)">@s</button>
+                    }
+                </div>
+            </div>
+        }
+        @foreach (var m in messages)
+        {
+            <div class="row @m.Role">
+                <div class="bubble">
+                    @if (m.Text.Length == 0)
+                    {
+                        <span class="dots"><i></i><i></i><i></i></span>
+                    }
+                    else
+                    {
+                        @((MarkupString)Markdown.ToHtml(m.Text))
+                    }
+                </div>
+            </div>
+        }
+    </main>
+
+    <form @onsubmit="() => Send(input)" @onsubmit:preventDefault>
+        <input @bind="input" @bind:event="oninput" placeholder="Type a message…" maxlength="4000" autocomplete="off" />
+        <button type="submit" disabled="@(busy || string.IsNullOrWhiteSpace(input))">➤</button>
+    </form>
+</div>
+
+@code {
+    private readonly List<ChatMessage> messages = new();
+    private readonly string[] suggestions =
+        { "Explain REST APIs simply", "Write a Python function to reverse a string", "Give me 3 project ideas" };
+    private string input = "";
+    private bool busy;
+
+    private async Task Send(string text)
+    {
+        if (busy || string.IsNullOrWhiteSpace(text)) return;
+        busy = true;
+        input = "";
+
+        var user = new ChatMessage { Role = "user", Text = text.Trim() };
+        messages.Add(user);
+        var history = messages.ToList();
+        var reply = new ChatMessage { Role = "model" };
+        messages.Add(reply);
+        StateHasChanged();
+
+        try
+        {
+            await foreach (var chunk in Chat.StreamAsync(history))
+            {
+                reply.Text += chunk;
+                StateHasChanged();
+            }
+            if (reply.Text.Length == 0) throw new InvalidOperationException("Empty reply");
+        }
+        catch (Exception)
+        {
+            // Drop the failed turn so it is not re-sent, and let the user retry.
+            messages.Remove(user);
+            messages.Remove(reply);
+            input = user.Text;
+            await JS.InvokeVoidAsync("alert", "Couldn't get a reply. Is the Python backend running?");
+        }
+        finally
+        {
+            busy = false;
+        }
+    }
+
+    private void Clear() => messages.Clear();
+
+    protected override async Task OnAfterRenderAsync(bool firstRender) =>
+        await JS.InvokeVoidAsync("scrollToBottom", "messages");
+}
